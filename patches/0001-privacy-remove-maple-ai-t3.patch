@@ -1,0 +1,396 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MapleCode Privacy Build <privacy-build@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 16:25:44 +0800
+Subject: [PATCH 1/2] =?UTF-8?q?privacy:=20=E7=A7=BB=E9=99=A4=20Maple=5FAI?=
+ =?UTF-8?q?=20=E8=B4=A6=E6=88=B7=E3=80=81T3=20=E4=B8=8E=E5=93=81=E7=89=8C?=
+ =?UTF-8?q?=E5=85=A5=E5=8F=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+不初始化 Maple_AI 账户，不启动 T3 心跳与公告，去掉内置 Maple_AI 服务商、登录引导、生图 Maple 区块和关于页外链；构建不再要求 MAPLE_T3_APP_KEY。
+---
+ app/build.gradle.kts                          |  6 +-
+ .../io/github/mangi/eta/AppContainer.kt       |  2 +-
+ .../data/account/MapleAccountRepository.kt    |  2 +-
+ .../eta/data/provider/BuiltinProviders.kt     | 13 ----
+ .../mangi/eta/data/update/AppUpdateChecker.kt |  3 +-
+ .../github/mangi/eta/ui/app/AgentAppRoot.kt   | 20 +-----
+ .../github/mangi/eta/ui/app/MainActivity.kt   |  2 -
+ .../ui/components/chat/AgentModelSetupCard.kt |  7 +-
+ .../imagegen/ImageGenSettingsScreen.kt        |  9 ---
+ .../ui/screens/onboarding/OnboardingScreen.kt | 72 +------------------
+ .../providers/ModelProviderListScreen.kt      |  4 --
+ .../eta/ui/screens/settings/AboutScreen.kt    | 48 -------------
+ .../ui/screens/settings/SettingsCategories.kt |  1 -
+ 13 files changed, 9 insertions(+), 180 deletions(-)
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 8f954c5..61976ad 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -186,11 +186,7 @@ androidComponents {
+     }
+ }
+ 
+-tasks.configureEach {
+-    if (name == "preReleaseBuild") {
+-        doFirst { require(t3AppKey.isNotBlank()) { "MAPLE_T3_APP_KEY is required for Release builds" } }
+-    }
+-}
++// 自定义隐私构建：不再要求 MAPLE_T3_APP_KEY（T3 已在源码中停用）。
+ 
+ dependencies {
+     implementation(files(
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/AppContainer.kt b/app/src/main/kotlin/io/github/mangi/eta/AppContainer.kt
+index 141ffa2..fd41526 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/AppContainer.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/AppContainer.kt
+@@ -71,7 +71,7 @@ internal class AppContainer(
+ 
+         agentMemoryRepository.init(appContext)
+         providerRepository.init(appContext)
+-        MapleAccountRepository.init(appContext)
++        // 自定义隐私构建：不初始化 Maple_AI 账户（不恢复会话、不注册内置服务商、不联网）
+         // stdio MCP 进程池只登记上下文与空闲回收，不启动任何进程；服务器在首次使用时才启动。
+         McpStdioProcessPool.initialize(appContext)
+         mcpServerRepository.init(appContext)
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/account/MapleAccountRepository.kt b/app/src/main/kotlin/io/github/mangi/eta/data/account/MapleAccountRepository.kt
+index cca0f8f..f93c44c 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/data/account/MapleAccountRepository.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/account/MapleAccountRepository.kt
+@@ -30,7 +30,7 @@ import io.github.mangi.eta.data.repository.MapleToolDefaults
+  * 实际逻辑在 [MapleAccountController]；这里只负责在应用启动时装配它。
+  */
+ object MapleAccountRepository {
+-    private val mutableState = MutableStateFlow<MapleAccountState>(MapleAccountState.Restoring)
++    private val mutableState = MutableStateFlow<MapleAccountState>(MapleAccountState.SignedOut)
+ 
+     val state: StateFlow<MapleAccountState> = mutableState.asStateFlow()
+ 
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/provider/BuiltinProviders.kt b/app/src/main/kotlin/io/github/mangi/eta/data/provider/BuiltinProviders.kt
+index 319cefe..8f886f2 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/data/provider/BuiltinProviders.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/provider/BuiltinProviders.kt
+@@ -32,19 +32,6 @@ internal object BuiltinProviders {
+     const val GEMINI_ID = "builtin-gemini"
+ 
+     val PROVIDERS: List<ProviderSetting> = listOf(
+-        // 排序值取 -1：新安装时排在最前且无需改动其他内置项的排序；已有安装补入时由账户层置顶一次。
+-        // 放在列表首位，保证补入缺失内置项时 Gemini 等原有项的相对顺序不变。
+-        // 来源保持 CUSTOM：模型能力取账户目录，不套用单一厂商的目录。
+-        OpenAiCompatibleProviderSetting(
+-            id = MAPLE_AI_ID,
+-            name = MapleBrand.SERVICE_NAME,
+-            baseUrl = MapleBrand.OPENAI_BASE_URL,
+-            sourceType = ProviderSourceTypes.CUSTOM,
+-            isBuiltIn = true,
+-            sortOrder = -1,
+-            systemPrompt = DEFAULT_SYSTEM_PROMPT,
+-            endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
+-        ),
+         OpenAiCompatibleProviderSetting(
+             id = OPENAI_ID,
+             name = "OpenAI",
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt b/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt
+index 4d51a44..84437d8 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt
+@@ -46,8 +46,7 @@ internal object AppUpdateChecker {
+      * 发布清单地址：GitHub 上最新一个已发布 Release 附带的 update.json（发版工作流自动生成）。
+      * Release 草稿不计入 latest，维护者发布草稿后客户端才看得到新版本。
+      */
+-    const val RELEASE_MANIFEST_URL: String =
+-        "${MapleBrand.SOURCE_URL}/releases/latest/download/update.json"
++    const val RELEASE_MANIFEST_URL: String = ""
+ 
+     val isConfigured: Boolean get() = RELEASE_MANIFEST_URL.isNotBlank()
+ 
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
+index b7091b3..ce7a1a9 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
+@@ -64,9 +64,6 @@ import io.github.mangi.eta.ui.screens.onboarding.MapleOnboarding
+ import io.github.mangi.eta.ui.screens.onboarding.OnboardingScreen
+ import io.github.mangi.eta.ui.screens.settings.AppUpdateDialog
+ import io.github.mangi.eta.data.update.AppUpdateStore
+-import io.github.mangi.eta.data.t3.T3Repository
+-import io.github.mangi.eta.ui.components.maple.T3StartupDialogs
+-import androidx.lifecycle.compose.LifecycleStartEffect
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import io.github.mangi.eta.ui.screens.settings.AboutScreen
+ import io.github.mangi.eta.ui.screens.settings.BackgroundRunSettingsScreen
+@@ -303,14 +300,8 @@ fun AgentAppRoot(
+         }
+     }
+ 
+-    // 前台恢复时静默刷新；T3 账户和心跳由应用级仓库维持。
++    // 自定义隐私构建：T3 账户/心跳与启动更新检查已停用。
+     val updateStore = remember(context) { AppUpdateStore.get(context) }
+-    val t3Repository = remember(context) { T3Repository.get(context) }
+-    LifecycleStartEffect(updateStore, t3Repository) {
+-        updateStore.checkAtLaunch()
+-        onStopOrDispose {}
+-    }
+-    val t3Access by t3Repository.access.collectAsStateWithLifecycle()
+     val launchUpdate by updateStore.launchPrompt.collectAsStateWithLifecycle()
+ 
+     LaunchedEffect(requestedConversationId) {
+@@ -1337,21 +1328,14 @@ fun AgentAppRoot(
+ 
+     // 启动时发现的新版本：与关于页同一个更新状态与弹窗。
+     AppUpdateDialog(
+-        show = launchUpdate != null && t3Access.blockedMessage == null,
++        show = launchUpdate != null,
+         store = updateStore,
+         onDismiss = updateStore::dismissLaunchPrompt,
+     )
+-    T3StartupDialogs(repository = t3Repository, suppressNotice = launchUpdate != null)
+ 
+     // 主题背景音乐：只在主界面播放，界面重建时不中断。
+     io.github.mangi.eta.ui.theme.ThemeMusicHost(io.github.mangi.eta.ui.theme.LocalThemeRuntime.current)
+ 
+-    // Maple_AI 选择模型与分组：刚登录时自动打开，其他页面通过 MapleModelAccessPrompt 打开同一个面板。
+-    io.github.mangi.eta.ui.screens.account.MapleModelAccessHost(
+-        accountPageVisible = backStack.lastOrNull() == AppRoute.MapleAccount,
+-        onOpenImageGen = { pushRoute(AppRoute.ImageGenSettings) },
+-    )
+-
+     var retainedRename by remember { mutableStateOf<ConversationSummaryUi?>(null) }
+     conversationRenameTarget?.let { retainedRename = it }
+     val renameInputState = remember(retainedRename?.id) {
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/app/MainActivity.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/app/MainActivity.kt
+index 39c5957..ebc632e 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/app/MainActivity.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/app/MainActivity.kt
+@@ -19,7 +19,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import androidx.lifecycle.lifecycleScope
+ import androidx.lifecycle.repeatOnLifecycle
+ import io.github.mangi.eta.EtaApp
+-import io.github.mangi.eta.data.t3.T3Repository
+ import io.github.mangi.eta.agent.runtime.AgentRuntimeService
+ import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
+ import io.github.mangi.eta.core.AndroidAgentLogger
+@@ -138,7 +137,6 @@ class MainActivity : ComponentActivity() {
+     override fun onStart() {
+         super.onStart()
+         io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost.applySettings(this)
+-        T3Repository.get(this).onForeground()
+         startedInstances.add(this)
+         isInForeground = true
+         AgentRuntimeService.onEtaUiVisibilityChanged()
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/components/chat/AgentModelSetupCard.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/components/chat/AgentModelSetupCard.kt
+index 3265690..18e19bc 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/components/chat/AgentModelSetupCard.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/components/chat/AgentModelSetupCard.kt
+@@ -66,11 +66,8 @@ internal fun AgentModelSetupCard(
+     val account by MapleAccountRepository.state.collectAsStateWithLifecycle()
+     // 已添加的服务商只差 API Key、又没登录 Maple_AI 时：先去配置模型，或者登录 Maple_AI。
+     // 不点名具体服务商（内置的服务商人人都有），按钮进入模型服务商列表，由用户自己选。
+-    val phase = if (providerNeedsKey && account !is MapleAccountState.SignedIn) {
+-        ModelSetupPhase.ConfigureOrSignIn
+-    } else {
+-        account.setupPhase()
+-    }
++    // 自定义隐私构建：不显示 Maple_AI 登录引导，只保留“添加模型服务商”。
++    val phase: ModelSetupPhase? = null
+     val service = stringResource(R.string.maple_brand_service_name)
+ 
+     Card(
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/imagegen/ImageGenSettingsScreen.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/imagegen/ImageGenSettingsScreen.kt
+index f2f4c68..6f0139a 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/imagegen/ImageGenSettingsScreen.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/imagegen/ImageGenSettingsScreen.kt
+@@ -316,15 +316,6 @@ internal fun ImageGenSettingsScreen(
+             }
+         }
+ 
+-        item(key = "maple_image_connection") {
+-            ImageGenMapleSection(
+-                account = account,
+-                store = mapleStore,
+-                onOpenAccount = onOpenAccount,
+-                enabled = !store.saving && !store.testing,
+-            )
+-        }
+-
+         item(key = "backend_section") {
+             SmallTitle(text = stringResource(R.string.imagegen_section_service))
+             SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/onboarding/OnboardingScreen.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/onboarding/OnboardingScreen.kt
+index 54cddde..c20f763 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/onboarding/OnboardingScreen.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/onboarding/OnboardingScreen.kt
+@@ -430,78 +430,8 @@ private fun AccountStepBody(
+     account: AccountStepState,
+     onNavigate: (AppRoute) -> Unit,
+ ) {
++    // 自定义隐私构建：不显示 Maple_AI 登录/注册，只保留用自己的 API 密钥。
+     Column(modifier = Modifier.fillMaxWidth()) {
+-        val signedIn = account.state as? MapleAccountState.SignedIn
+-        val shownSignedIn = rememberRetained(signedIn)
+-        // 恢复本机会话期间也直接显示登录与注册，不等待；恢复出会话或登录成功后淡入已登录行。
+-        MapleCrossfade(
+-            state = signedIn != null,
+-            modifier = Modifier.fillMaxWidth(),
+-            contentAlignment = Alignment.TopCenter,
+-            transform = MapleMotion.StateSwap,
+-        ) { showSignedIn ->
+-            val state = shownSignedIn
+-            if (!showSignedIn || state == null) {
+-                // 与账户页同一份登录内容：密码登录、注册、第三方账号与人机验证。
+-                MapleAccountSignedOutContent(
+-                    store = account.authStore,
+-                    fields = account.fields,
+-                    linkError = account.linkError,
+-                    onOpenLink = account.onOpenLink,
+-                    onNavigate = onNavigate,
+-                )
+-            } else {
+-                SettingsGroupCard {
+-                    val name = state.user.displayName.ifBlank { state.user.username }
+-                    val connection = state.connection
+-                    // 摘要写模型接入的真实结果（失败时带原因），行尾是简短状态；点按进入账户页查看与重试。
+-                    val summary: String
+-                    val status: String
+-                    val tone: MapleTone
+-                    when {
+-                        // 刚登录、还没选择模型与分组：点按直接打开选择面板。
+-                        state.awaitingChoice -> {
+-                            summary = stringResource(R.string.maple_model_access_card_summary)
+-                            status = stringResource(R.string.maple_model_access_state_awaiting)
+-                            tone = MapleTone.Accent
+-                        }
+-                        connection != null -> {
+-                            summary = pluralStringResource(
+-                                R.plurals.maple_account_models_connected,
+-                                connection.modelCount,
+-                                connection.modelCount,
+-                                state.groupDisplayName(connection.group),
+-                            )
+-                            status = stringResource(R.string.maple_onboarding_status_done)
+-                            tone = MapleTone.Positive
+-                        }
+-                        state.connectionError != null -> {
+-                            summary = stringResource(R.string.maple_onboarding_account_failed, state.connectionError.orEmpty())
+-                            status = stringResource(R.string.maple_state_failed)
+-                            tone = MapleTone.Danger
+-                        }
+-                        else -> {
+-                            summary = stringResource(R.string.maple_onboarding_account_connecting)
+-                            status = stringResource(R.string.maple_onboarding_status_connecting)
+-                            tone = MapleTone.Accent
+-                        }
+-                    }
+-                    MapleArrowPreference(
+-                        title = stringResource(R.string.maple_onboarding_account_signed_in, name),
+-                        summary = summary,
+-                        icon = Icons.Rounded.AccountCircle,
+-                        endActions = { StatusText(text = status, tone = tone) },
+-                        onClick = {
+-                            if (state.awaitingChoice) {
+-                                io.github.mangi.eta.ui.screens.account.MapleModelAccessPrompt.open()
+-                            } else {
+-                                onNavigate(AppRoute.MapleAccount)
+-                            }
+-                        },
+-                    )
+-                }
+-            }
+-        }
+         SettingsGroupCard {
+             MapleArrowPreference(
+                 title = stringResource(R.string.maple_onboarding_own_key),
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/providers/ModelProviderListScreen.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/providers/ModelProviderListScreen.kt
+index 28627a4..90590d0 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/providers/ModelProviderListScreen.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/providers/ModelProviderListScreen.kt
+@@ -147,10 +147,6 @@ internal fun ModelProviderListScreen(
+             )
+         }
+ 
+-        item(key = "builtin_service_section") {
+-            MapleBuiltinProviderEntry(onNavigate = onNavigate)
+-        }
+-
+         item(key = "create_section") {
+             ProviderSection(title = stringResource(R.string.ui_add_new_provider_74df54)) {
+                 ArrowPreference(
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt
+index 6f5e7a4..1dee236 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt
+@@ -159,31 +159,6 @@ internal fun AboutScreen(
+                 summary = appVersionSummary,
+                 startAction = { SettingsIcon(Icons.Rounded.Info) },
+             )
+-            MapleArrowPreference(
+-                title = stringResource(R.string.ui_about_update_title),
+-                summary = when {
+-                    !updateConfigured -> stringResource(R.string.maple_settings_update_source_missing)
+-                    updateState is AppUpdateState.Downloading -> progressText(context, updateState as AppUpdateState.Downloading)
+-                    else -> null
+-                },
+-                icon = Icons.Rounded.SystemUpdate,
+-                enabled = updateConfigured && updateState != AppUpdateState.Checking,
+-                endActions = { UpdateStatusText(state = updateState) },
+-                onClick = {
+-                    // 有新版本（含下载中、待安装、失败可重试）时打开更新弹窗，否则重新检查。
+-                    if (release != null) {
+-                        showUpdate = true
+-                    } else {
+-                        awaitingCheck = true
+-                        updateStore.check()
+-                    }
+-                },
+-            )
+-            MapleInlineError(message = updateFailureText(updateState))
+-            // 安装包已下载但系统还不允许本应用安装：如实显示这一状态，点按打开系统开关页。
+-            MapleExpand(visible = updateState.needsInstall() && canInstall == false) {
+-                InstallPermissionRow()
+-            }
+             MapleArrowPreference(
+                 title = stringResource(R.string.maple_onboarding_reopen),
+                 summary = stringResource(R.string.maple_onboarding_reopen_summary),
+@@ -196,29 +171,6 @@ internal fun AboutScreen(
+             key = "about_links",
+             titleRes = R.string.maple_settings_about_group_links,
+         ) {
+-            MapleArrowPreference(
+-                title = stringResource(R.string.maple_settings_service_website),
+-                summary = MapleBrand.ACCOUNT_BASE_URL.removePrefix("https://"),
+-                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+-                onClick = { openUrl(context, MapleBrand.ACCOUNT_BASE_URL) },
+-            )
+-            MapleArrowPreference(
+-                title = stringResource(R.string.maple_settings_contact_support),
+-                icon = Icons.Rounded.Feedback,
+-                onClick = { openUrl(context, MapleBrand.SUPPORT_URL) },
+-            )
+-            MapleArrowPreference(
+-                title = stringResource(R.string.maple_settings_telegram_channel),
+-                summary = "@${MapleBrand.TELEGRAM_CHANNEL}",
+-                icon = Icons.AutoMirrored.Rounded.Send,
+-                onClick = { showTelegram = true },
+-            )
+-            MapleArrowPreference(
+-                title = stringResource(R.string.maple_settings_view_source),
+-                summary = MapleBrand.SOURCE_URL.removePrefix("https://github.com/"),
+-                icon = Icons.Rounded.Code,
+-                onClick = { openUrl(context, MapleBrand.SOURCE_URL) },
+-            )
+             MapleArrowPreference(
+                 title = stringResource(R.string.maple_route_licenses),
+                 icon = Icons.AutoMirrored.Rounded.Article,
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/SettingsCategories.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/SettingsCategories.kt
+index bf72dfe..40653cd 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/SettingsCategories.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/SettingsCategories.kt
+@@ -21,7 +21,6 @@ internal class SettingsRowGroup(
+ 
+ /** 设置主页直接展示的一组：账户、模型服务商、默认模型与思考，进入设置后最常改的几项。 */
+ internal val SettingsHomeRows = listOf(
+-    "account",
+     "providers",
+     "default_model",
+     "thinking",

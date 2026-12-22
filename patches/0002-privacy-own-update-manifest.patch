@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MapleCode Privacy Build <privacy-build@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 16:31:49 +0800
+Subject: [PATCH 2/2] =?UTF-8?q?privacy:=20=E5=BA=94=E7=94=A8=E5=86=85?=
+ =?UTF-8?q?=E6=9B=B4=E6=96=B0=E6=94=B9=E8=AF=BB=E9=9A=90=E7=A7=81=E6=9E=84?=
+ =?UTF-8?q?=E5=BB=BA=E4=BB=93=E5=BA=93=E7=9A=84=E5=8F=91=E5=B8=83=E6=B8=85?=
+ =?UTF-8?q?=E5=8D=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+清单地址改为 mixedscene/MapleCode-Privacy-Build 的 releases/latest/download/update.json；更新检查不再查询 T3；恢复关于页的检查更新入口与启动检查。
+---
+ .../mangi/eta/data/update/AppUpdateChecker.kt |  4 ++-
+ .../mangi/eta/data/update/AppUpdateStore.kt   |  3 ++-
+ .../github/mangi/eta/ui/app/AgentAppRoot.kt   |  6 ++++-
+ .../eta/ui/screens/settings/AboutScreen.kt    | 25 +++++++++++++++++++
+ 4 files changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt b/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt
+index 84437d8..4c011c0 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateChecker.kt
+@@ -46,7 +46,9 @@ internal object AppUpdateChecker {
+      * 发布清单地址：GitHub 上最新一个已发布 Release 附带的 update.json（发版工作流自动生成）。
+      * Release 草稿不计入 latest，维护者发布草稿后客户端才看得到新版本。
+      */
+-    const val RELEASE_MANIFEST_URL: String = ""
++    // 自定义隐私构建：只读隐私构建仓库的发布清单，不连 Maple_Code 官方发布。
++    const val RELEASE_MANIFEST_URL: String =
++        "https://github.com/mixedscene/MapleCode-Privacy-Build/releases/latest/download/update.json"
+ 
+     val isConfigured: Boolean get() = RELEASE_MANIFEST_URL.isNotBlank()
+ 
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateStore.kt b/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateStore.kt
+index 2e2d80f..077c037 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateStore.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/update/AppUpdateStore.kt
+@@ -288,7 +288,8 @@ internal class AppUpdateStore private constructor(
+         mutableState.value = AppUpdateState.Checking
+         val result = try {
+             Result.success(preferredAppUpdate(
+-                t3 = { T3Repository.get(appContext).checkUpdate(currentVersion) },
++                // 自定义隐私构建：不向 T3 查询更新，只用 GitHub 发布清单。
++                t3 = { null },
+                 github = { withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatest() } },
+             ))
+         } catch (cancelled: CancellationException) {
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
+index ce7a1a9..2f41314 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
+@@ -300,8 +300,12 @@ fun AgentAppRoot(
+         }
+     }
+ 
+-    // 自定义隐私构建：T3 账户/心跳与启动更新检查已停用。
++    // 自定义隐私构建：T3 账户/心跳已停用；启动更新检查只读隐私构建自己的发布清单。
+     val updateStore = remember(context) { AppUpdateStore.get(context) }
++    androidx.lifecycle.compose.LifecycleStartEffect(updateStore) {
++        updateStore.checkAtLaunch()
++        onStopOrDispose {}
++    }
+     val launchUpdate by updateStore.launchPrompt.collectAsStateWithLifecycle()
+ 
+     LaunchedEffect(requestedConversationId) {
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt
+index 1dee236..4ebff2e 100644
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/settings/AboutScreen.kt
+@@ -159,6 +159,31 @@ internal fun AboutScreen(
+                 summary = appVersionSummary,
+                 startAction = { SettingsIcon(Icons.Rounded.Info) },
+             )
++            MapleArrowPreference(
++                title = stringResource(R.string.ui_about_update_title),
++                summary = when {
++                    !updateConfigured -> stringResource(R.string.maple_settings_update_source_missing)
++                    updateState is AppUpdateState.Downloading -> progressText(context, updateState as AppUpdateState.Downloading)
++                    else -> null
++                },
++                icon = Icons.Rounded.SystemUpdate,
++                enabled = updateConfigured && updateState != AppUpdateState.Checking,
++                endActions = { UpdateStatusText(state = updateState) },
++                onClick = {
++                    // 有新版本（含下载中、待安装、失败可重试）时打开更新弹窗，否则重新检查。
++                    if (release != null) {
++                        showUpdate = true
++                    } else {
++                        awaitingCheck = true
++                        updateStore.check()
++                    }
++                },
++            )
++            MapleInlineError(message = updateFailureText(updateState))
++            // 安装包已下载但系统还不允许本应用安装：如实显示这一状态，点按打开系统开关页。
++            MapleExpand(visible = updateState.needsInstall() && canInstall == false) {
++                InstallPermissionRow()
++            }
+             MapleArrowPreference(
+                 title = stringResource(R.string.maple_onboarding_reopen),
+                 summary = stringResource(R.string.maple_onboarding_reopen_summary),
