@@ -1,0 +1,6 @@
+# v3.1.5：仅放行三个插件界面对纯 Compose 动画辅助函数的导入。
+# rememberRetained 只保存最近一次非空值，无账户初始化或网络请求。
+# 实现：ui/screens/account/MapleAccountUiSupport.kt；其他符号仍需审核。
+app/src/main/kotlin/io/github/mangi/eta/ui/screens/plugins/PluginDetailSheet.kt	import io.github.mangi.eta.ui.screens.account.rememberRetained
+app/src/main/kotlin/io/github/mangi/eta/ui/screens/plugins/PluginInstallDialog.kt	import io.github.mangi.eta.ui.screens.account.rememberRetained
+app/src/main/kotlin/io/github/mangi/eta/ui/screens/plugins/PluginMarketSourceSheet.kt	import io.github.mangi.eta.ui.screens.account.rememberRetained

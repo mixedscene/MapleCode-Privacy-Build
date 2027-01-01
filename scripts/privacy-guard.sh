@@ -3,14 +3,19 @@
 # 用法：scripts/privacy-guard.sh <源码目录> [--update-baseline]
 #
 # 1. 固定断言：Maple_AI 账户与 T3 不启动、更新只读本仓库清单。文件被上游移动或改名时同样判失败。
-# 2. 入口基线：统计 Maple_AI / T3 模块以外的代码对这些模块和服务地址的引用次数（按文件）。
-#    出现新文件或次数增加，说明上游可能新加了入口，需要人工确认后再用 --update-baseline 刷新基线。
+# 2. 入口基线：逐条记录模块外的引用（文件路径 + 代码行，保留重复行）。
+#    新引用、同次数替换和重复调用均需复核，需要人工确认后再用 --update-baseline 刷新基线。
 set -euo pipefail
 
 src=${1:?用法: privacy-guard.sh <源码目录> [--update-baseline]}
 mode=${2:-}
+if [[ -n "$mode" && "$mode" != "--update-baseline" ]]; then
+  echo "未知参数：$mode" >&2
+  exit 2
+fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 baseline="$here/patches/guard-baseline.txt"
+allowlist="$here/patches/guard-allowlist.txt"
 manifest_url="https://github.com/mixedscene/MapleCode-Privacy-Build/releases/latest/download/update.json"
 pkg="app/src/main/kotlin/io/github/mangi/eta"
 
@@ -58,34 +63,60 @@ must_contain "$pkg/ui/app/AgentAppRoot.kt" 'updateStore.checkAtLaunch()' "启动
 
 echo "== 入口基线"
 pattern='io\.github\.mangi\.eta\.(data\.account|data\.t3|ui\.screens\.account)\.|MapleAccountRepository\.|T3Repository|T3Api|MapleBrand\.(ACCOUNT_BASE_URL|API_BASE_URL|OPENAI_BASE_URL|PRICING_URL|CONNECT_GUIDE_URL|CONSOLE_URL|WALLET_URL|SUPPORT_URL|TELEGRAM_[A-Z_]+)|mapleai\.dev|t3yanzheng|t3data'
-# Maple_AI 与 T3 模块自身不计入：只要外部没有入口，模块内部的代码就不会运行。
-modules="^($pkg/data/account/|$pkg/data/t3/|$pkg/ui/screens/account/|$pkg/core/MapleBrand\.kt:)"
-current=$(mktemp)
-trap 'rm -f "$current"' EXIT
-{ grep -rcE --include='*.kt' --include='*.xml' -- "$pattern" app/src/main || true; } \
-  | grep -vE -- ':0$' | grep -vE -- "$modules" \
-  | awk -F: '{ print $1 " " $NF }' | LC_ALL=C sort > "$current"
+# 模块自身保留在源码中；这里检查其外部入口。
+modules="^($pkg/data/account/|$pkg/data/t3/|$pkg/ui/screens/account/|$pkg/core/MapleBrand[.]kt:)"
+scratch=$(mktemp -d)
+trap 'rm -f -- "$scratch/raw" "$scratch/all" "$scratch/current"; rmdir -- "$scratch"' EXIT
+current="$scratch/current"
+status=0
+grep -rHE --include='*.kt' --include='*.kts' --include='*.xml' -- "$pattern" app/src/main app/build.gradle.kts > "$scratch/raw" || status=$?
+if (( status > 1 )); then
+  echo "::error::扫描源码失败，拒绝生成基线或发布。"
+  exit 1
+fi
+awk -v modules="$modules" '
+  $0 !~ modules {
+    splitAt = index($0, ":")
+    file = substr($0, 1, splitAt - 1)
+    code = substr($0, splitAt + 1)
+    sub(/^[[:space:]]+/, "", code)
+    sub(/[[:space:]]+$/, "", code)
+    print file "\t" code
+  }' "$scratch/raw" | LC_ALL=C sort > "$scratch/all"
+
+# 精确到文件与完整导入行，不放行整个 account 包或任意调用。
+if [[ ! -f "$allowlist" ]]; then
+  fail "缺少精确导入白名单 $allowlist"
+  cp "$scratch/all" "$current"
+else
+  awk 'FILENAME == ARGV[1] { if ($0 !~ /^#/ && NF) allowed[$0] = 1; next } !($0 in allowed)' \
+    "$allowlist" "$scratch/all" > "$current"
+fi
 
 if [[ "$mode" == "--update-baseline" ]]; then
+  # 固定断言不通过时绝不覆盖已审核的基线。
+  if (( failures > 0 )); then
+    echo "固定断言失败，基线未改动。"
+    exit 1
+  fi
+  if [[ -f "$baseline" ]]; then
+    echo "待审核的新引用："
+    LC_ALL=C comm -13 "$baseline" "$current"
+  fi
   cp "$current" "$baseline"
-  echo "已刷新基线 ${baseline}（$(wc -l < "$baseline" | tr -d ' ') 个文件）。"
+  echo "已刷新基线 $baseline（$(wc -l < "$baseline" | tr -d ' ') 条引用）。请审核差异后提交。"
 elif [[ ! -f "$baseline" ]]; then
-  fail "缺少基线 ${baseline}，先在确认过的源码上运行 --update-baseline。"
+  fail "缺少基线 $baseline，先在确认过的源码上运行 --update-baseline。"
 else
-  changes=$(awk 'NR == FNR { base[$1] = $2; next }
-    !($1 in base) { print "NEW " $1 " " $2; next }
-    $2 > base[$1] { print "MORE " $1 " " base[$1] " " $2 }' "$baseline" "$current")
-  awk 'NR == FNR { now[$1] = 1; next } !($1 in now) { print "已不再引用：" $1 }' "$current" "$baseline"
+  changes=$(LC_ALL=C comm -13 "$baseline" "$current")
+  removed=$(LC_ALL=C comm -23 "$baseline" "$current")
+  if [[ -n "$removed" ]]; then
+    echo "已不再引用（不阻塞构建）："
+    printf '%s\n' "$removed"
+  fi
   if [[ -n "$changes" ]]; then
-    fail "Maple_AI / T3 模块外出现新的引用，确认不会联网或已在补丁里处理后，用 --update-baseline 刷新基线。"
-    while read -r kind file before after; do
-      if [[ "$kind" == "NEW" ]]; then
-        echo "新文件 ${file}（$before 处）："
-      else
-        echo "${file}：$before → $after 处："
-      fi
-      grep -nE -- "$pattern" "$file" | sed 's/^/    /'
-    done <<< "$changes"
+    fail "出现新的 Maple_AI / T3 引用；人工确认后才可用 --update-baseline 刷新基线。"
+    printf '%s\n' "$changes"
   fi
 fi
 
