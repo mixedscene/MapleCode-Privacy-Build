@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MapleCode Privacy Build <privacy-build@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:00:00 +0800
+Subject: [PATCH 3/3] privacy: verify the private release manifest in updater tests
+
+Run the existing update manifest, versionCode, mirror fallback and downloader
+regression tests against the privacy build's own update source.
+---
+diff --git a/app/src/test/kotlin/io/github/mangi/eta/data/update/AppUpdateCheckerTest.kt b/app/src/test/kotlin/io/github/mangi/eta/data/update/AppUpdateCheckerTest.kt
+--- a/app/src/test/kotlin/io/github/mangi/eta/data/update/AppUpdateCheckerTest.kt
++++ b/app/src/test/kotlin/io/github/mangi/eta/data/update/AppUpdateCheckerTest.kt
+@@ -12,7 +12,7 @@
+     @Test
+     fun updateSourceIsTheLatestGithubReleaseManifest() {
+         assertEquals(
+-            "https://github.com/FengQiuFQ/Maple_Code/releases/latest/download/update.json",
++            "https://github.com/mixedscene/MapleCode-Privacy-Build/releases/latest/download/update.json",
+             AppUpdateChecker.RELEASE_MANIFEST_URL,
+         )
+         assertTrue(AppUpdateChecker.isConfigured)
